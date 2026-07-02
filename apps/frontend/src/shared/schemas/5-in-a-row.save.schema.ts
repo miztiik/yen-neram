@@ -94,8 +94,24 @@ export const InProgressSchema = z
     rng_cursor: z.number().int().optional(),
     // Whether this game's single stuck-valve shuffle has been spent (ADR-0038).
     // Additive + optional like rng_cursor; a reload of a game whose shuffle was
-    // used stays used. No schema_version bump.
+    // used stays used. No schema_version bump. SUPERSEDED as the source of truth
+    // by `shuffle_uses` below (difficulty added a per-tier shuffle allowance,
+    // 2026-07-02); still WRITTEN as `uses > 0` and still READ as a fallback so an
+    // older bundle that only knows the boolean keeps working.
     shuffle_used: z.boolean().optional(),
+    // How many stuck-valve shuffles have been spent this run (2026-07-02). The
+    // difficulty tiers grant different allowances (Easy unlimited / Medium 3 /
+    // Hard 0), so a boolean "used" can no longer gate the button. Additive +
+    // optional like rng_cursor: a save written before this field parses fine and
+    // the host falls back to `shuffle_used ? 1 : 0`. No schema_version bump.
+    shuffle_uses: z.number().int().nonnegative().optional(),
+    // The difficulty tier this run was STARTED at (2026-07-02). Baked into the
+    // run (not just the global app-pref) so a mid-game reload resumes the exact
+    // tier -- changing the global pref never mutates a live run (it applies to the
+    // NEXT run, mirroring `mode`). Additive + optional like rng_cursor: an older
+    // save parses fine and the host falls back to the app-pref default. The daily
+    // max-points run ignores this field (it is always canonical). No bump.
+    difficulty: z.enum(["easy", "medium", "hard"]).optional(),
     undo: z
       .object({
         available: z.boolean(),

@@ -50,3 +50,37 @@ describe("InProgress shuffle_used contract (ADR-0038)", () => {
     );
   });
 });
+
+// Contract for the in-progress save's shuffle_uses COUNT (2026-07-02). The
+// difficulty tiers grant different shuffle allowances (Easy unlimited / Medium 3
+// / Hard 0), so a boolean "used" can no longer gate the button -- a count is
+// needed. Additive + optional like shuffle_used: an older save parses and the
+// host falls back to `shuffle_used ? 1 : 0`. No schema_version bump owed.
+describe("InProgress shuffle_uses contract (2026-07-02)", () => {
+  it("round-trips a shuffle_uses count", () => {
+    const r = InProgressSchema.safeParse({ ...baseInProgress(), shuffle_uses: 2 });
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.shuffle_uses).toBe(2);
+  });
+
+  it("accepts zero uses", () => {
+    const r = InProgressSchema.safeParse({ ...baseInProgress(), shuffle_uses: 0 });
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.shuffle_uses).toBe(0);
+  });
+
+  it("back-compat: an in_progress without shuffle_uses still parses; field undefined", () => {
+    const r = InProgressSchema.safeParse(baseInProgress());
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.shuffle_uses).toBeUndefined();
+  });
+
+  it("rejects a negative or non-integer shuffle_uses", () => {
+    expect(InProgressSchema.safeParse({ ...baseInProgress(), shuffle_uses: -1 }).success).toBe(
+      false,
+    );
+    expect(InProgressSchema.safeParse({ ...baseInProgress(), shuffle_uses: 1.5 }).success).toBe(
+      false,
+    );
+  });
+});

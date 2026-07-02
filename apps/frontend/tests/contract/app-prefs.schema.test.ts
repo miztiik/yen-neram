@@ -36,6 +36,31 @@ describe("AppPrefs schema (yn:app) - tile_size contract (ADR-0026)", () => {
   });
 });
 
+// Contract: the `yn:app` blob's difficulty field (2026-07-02). This is the
+// LAST-PICKED tier = the default for the next Infinite/Timed run; the running
+// tier lives on the save's in_progress. Same additive + optional shape as
+// tile_size: accept the three tiers, reject anything else, and still parse a
+// blob written before the field shipped (no migration owed).
+describe("AppPrefs schema (yn:app) - difficulty contract (2026-07-02)", () => {
+  it("accepts and round-trips each difficulty tier", () => {
+    for (const v of ["easy", "medium", "hard"] as const) {
+      expect(AppPrefsSchema.parse({ schema_version: 1, difficulty: v }).difficulty).toBe(v);
+    }
+  });
+
+  it("rejects an unknown difficulty value", () => {
+    expect(AppPrefsSchema.safeParse({ schema_version: 1, difficulty: "insane" }).success).toBe(
+      false,
+    );
+  });
+
+  it("back-compat: a pref blob written before difficulty shipped still parses; field is undefined", () => {
+    const r = AppPrefsSchema.safeParse({ schema_version: 1, tile_size: "small" });
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.difficulty).toBeUndefined();
+  });
+});
+
 // Contract: the `yn:app` blob's clear_style field (ADR-0030). Same additive +
 // optional shape as tile_size -- accept the three valid values, reject
 // anything else, and still parse a blob written before the field shipped.

@@ -1,8 +1,8 @@
 # How To Tune 5-in-a-Row
 
-**Last Updated**: 2026-06-28
+**Last Updated**: 2026-07-02
 
-Use this runbook when changing 5-in-a-Row game feel: spawn pacing, tile sizing, clear ceremony, scoring feedback, milestones, shuffle behaviour, or mode parameters.
+Use this runbook when changing 5-in-a-Row game feel: spawn pacing, difficulty tiers, tile sizing, clear ceremony, scoring feedback, milestones, shuffle behaviour, or mode parameters.
 
 ## Before Editing
 
@@ -18,6 +18,15 @@ Use this runbook when changing 5-in-a-Row game feel: spawn pacing, tile sizing, 
 - Preserve `motifSize * landPeak <= CELL_SIZE` when changing tile tiers.
 - Preserve daily determinism when changing RNG, spawn, undo, or reload behaviour.
 - Treat experiments that shipped and got reverted as rejected gameplay notes in the relevant concept doc.
+
+## Difficulty Tiers
+
+The Easy / Medium / Hard tiers live in `apps/frontend/src/games/5-in-a-row/difficulty.ts` as `DIFFICULTY_PROFILES`, NOT in `balance.json`. Each tier overrides `spawn_per_turn`, `preview_count`, `num_run_groups`, `opening_cluster_size`, and the runtime-only `shuffle_max`; `applyDifficulty` overlays them on the base balance. When editing a tier:
+
+- Keep `preview_count === spawn_per_turn` in the tier. The merged effective balance bypasses `BalanceSchema.superRefine`, so `difficulty-profile.test.ts` pins this instead.
+- Keep `num_run_groups <= 6`. The theme art ships only `motif-1..6`; there is no 7th colour.
+- Do NOT apply a tier to the daily Max Points run. It stays on canonical `balance.json` so the shared board is identical for everyone (see the concept doc).
+- Difficulty is persisted per-run on `in_progress.difficulty` and as the app-pref default; both are additive-optional (no schema bump).
 
 ## Tests To Update
 

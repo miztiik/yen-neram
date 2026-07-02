@@ -280,18 +280,16 @@ export function attemptMove(state: TurnState, to: Coord, balance: BalanceLike): 
     // to complete a line is luck, not skill, so it scores at cascadeIndex 0
     // only -- no cascade tier for random drops.
     for (const preview of state.nextPreview.slice(0, balance.spawn_per_turn)) {
-      // If the previewed cell is now occupied (e.g., the player moved into it),
-      // pick an alternate empty cell, biased toward open space (ADR-0040) so the
-      // fallback never drops into the player's pocket. Classic Color Lines behaviour.
-      let spawnCoord: Coord = { row: preview.row, col: preview.col };
-      if (getCell(board, spawnCoord.row, spawnCoord.col) !== null) {
-        const empties = findEmptyCoords(board);
-        if (empties.length === 0) break;
-        const alt =
-          empties[pickWeightedEmptyIndex(board, empties, state.rng, balance.min_line_length)];
-        if (alt === undefined) break;
-        spawnCoord = alt;
-      }
+      const spawnCoord: Coord = { row: preview.row, col: preview.col };
+      // GHOST-CANCEL (council 2026-07-02): if the player moved a chip ONTO this
+      // previewed cell, the incoming chip is CANCELLED -- it does NOT relocate to
+      // an unseen cell. This rewards landing on a ghost and keeps the preview an
+      // honest promise (a ghost you were shown never silently teleports). It
+      // replaces the old relocate-to-open-space branch, and as a bonus makes the
+      // per-turn RNG draw count independent of whether the player landed on a
+      // ghost (the relocate draw is gone). A per-tier relocate flag was
+      // considered, but the user chose cancel on ALL tiers, so there is no flag.
+      if (getCell(board, spawnCoord.row, spawnCoord.col) !== null) continue;
       board = setCell(board, spawnCoord.row, spawnCoord.col, { runGroup: preview.kind });
       spawnedAt.push(spawnCoord);
       const spawnClear = detectLines(board, spawnCoord, balance.min_line_length);

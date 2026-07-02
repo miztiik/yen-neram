@@ -1,6 +1,13 @@
 import type { GameMount, GameInstance } from "@/shared/contracts/game-module.js";
 import type { Save } from "@/shared/schemas/5-in-a-row.save.schema.js";
 import { balance } from "./balance.schema.js";
+import {
+  applyDifficulty,
+  asDifficulty,
+  DEFAULT_DIFFICULTY,
+  DIFFICULTY_PROFILES,
+  type Difficulty,
+} from "./difficulty.js";
 import { readSave, writeSave, makeFreshSave, makeFreshGame } from "./save.js";
 import { createRng } from "./engine/rng.js";
 import { countFilled, getCell } from "./engine/board.js";
@@ -185,8 +192,30 @@ const mount: GameMount = async (container, options) => {
   ]);
   let theme = initialTheme;
 
+  // Difficulty tier for THIS run (council 2026-07-02). Resolution mirrors `mode`:
+  // an in-progress run keeps the tier it STARTED at (a reload never shifts spawn
+  // count mid-run); a fresh run takes the player's last-picked app-pref default.
+  // The daily Max Points mode is the exception -- it always runs at the canonical
+  // balance.json config so every player shares one board regardless of their pref
+  // (Carmack/Fowler/Palm unanimous). `effectiveBalance` overlays the tier's
+  // spawn/preview/colour/opening knobs onto the base tuning; every other knob
+  // (reward/clear timings, min_line_length) carries through untouched.
+  const isDailyMode = mode === "max-points";
+  const runDifficulty: Difficulty =
+    asDifficulty(save.in_progress?.difficulty) ??
+    asDifficulty(appPrefs.difficulty) ??
+    DEFAULT_DIFFICULTY;
+  const effectiveBalance: ExtendedBalance = isDailyMode
+    ? balanceConfig
+    : applyDifficulty(balanceConfig, runDifficulty);
+  // Stuck-valve shuffle allowance: the daily keeps its single canonical shuffle
+  // (unchanged from today); other modes use the tier's grant (Easy unlimited /
+  // Medium 3 / Hard 0).
+  const shuffleMax = isDailyMode ? 1 : DIFFICULTY_PROFILES[runDifficulty].shuffle_max;
+
   const settingsState: SettingsState = {
     themeId: theme.id,
+    difficulty: runDifficulty,
     reduceMotion: appPrefs.reduce_motion ?? false,
     pathPreviewEnabled: appPrefs.path_preview_enabled ?? true,
     showNextPreview: appPrefs.show_next_preview ?? true,
@@ -219,7 +248,7 @@ const mount: GameMount = async (container, options) => {
       modeState: ip.mode_state,
     };
   } else {
-    state = createInitialTurnState(rng, freshModeState(mode), balanceConfig);
+    state = createInitialTurnState(rng, freshModeState(mode), effectiveBalance);
   }
 
   let isAnimating = false;
@@ -291,7 +320,11 @@ const mount: GameMount = async (container, options) => {
   // spent). Reset to false on freshMakeSave / Play Again / Reset (the
   // freshly-minted save has available: true by schema default).
   let undoUsedThisGame = save.in_progress !== null && save.in_progress.undo.available === false;
-  let shuffleUsedThisGame = save.in_progress?.shuffle_used ?? false;
+  // Shuffle USES this run (was a boolean pre-2026-07-02; difficulty added a
+  // per-tier allowance, so a count is needed). Reload-safe: prefer the new
+  // `shuffle_uses`, fall back to the legacy boolean (`used` -> 1 use).
+  let shuffleUsesThisGame =
+    save.in_progress?.shuffle_uses ?? (save.in_progress?.shuffle_used === true ? 1 : 0);
 
   const boardView = createBoardView({
     motifSymbolUrl: "",
@@ -333,7 +366,7 @@ const mount: GameMount = async (container, options) => {
     return total > 0 && countFilled(state.board) / total >= balanceConfig.shuffle.fullness;
   }
   function canShuffle(): boolean {
-    return !shuffleUsedThisGame && !state.gameOver && shuffleFullnessReached();
+    return shuffleUsesThisGame < shuffleMax && !state.gameOver && shuffleFullnessReached();
   }
   function updateShuffleButton(): void {
     const show = canShuffle();
@@ -354,12 +387,12 @@ const mount: GameMount = async (container, options) => {
       board: shuffleBoard(
         state.board,
         state.rng,
-        balanceConfig.num_run_groups,
-        balanceConfig.min_line_length,
+        effectiveBalance.num_run_groups,
+        effectiveBalance.min_line_length,
       ),
       selected: null,
     };
-    shuffleUsedThisGame = true;
+    shuffleUsesThisGame += 1;
     boardView.clearPathPreview();
     render();
     syncScoreSilently();
@@ -553,7 +586,12 @@ const mount: GameMount = async (container, options) => {
         // Live RNG cursor so a mid-game reload resumes the exact spawn stream
         // (ADR-0034) instead of rewinding to turn_seed.
         rng_cursor: state.rng.getCursor(),
-        shuffle_used: shuffleUsedThisGame,
+        shuffle_uses: shuffleUsesThisGame,
+        // Keep the legacy boolean in sync so an older bundle still reads state.
+        shuffle_used: shuffleUsesThisGame > 0,
+        // The tier this run started at, so a reload resumes the exact spawn count.
+        // (The daily persists its resolved tier too; it is ignored on read.)
+        difficulty: runDifficulty,
         // Persist the spent/unspent state of this game's single undo so a
         // reload of a game whose undo has been spent stays disabled. The undo
         // SNAPSHOT itself is still in-memory only (reload-survival of an unspent
@@ -697,7 +735,7 @@ const mount: GameMount = async (container, options) => {
     // Carmack/Fowler/Player council 2026-06-30). null = no scoring this move.
     let rewardTail: (() => void) | null = null;
     try {
-      const outcome = attemptMove(state, coord, balanceConfig);
+      const outcome = attemptMove(state, coord, effectiveBalance);
       if (outcome.kind === "no-source") return;
       if (outcome.kind === "unreachable") {
         boardView.showBlockersFlash(neighborBlockers(state.board, outcome.to));
@@ -766,6 +804,16 @@ const mount: GameMount = async (container, options) => {
       //       calmer baseline so it doesn't shout.
       const moveTriggeredClear = outcome.clears.length > 0 && outcome.spawnedAt.length === 0;
       const spawnCascadeClear = outcome.clears.length > 0 && outcome.spawnedAt.length > 0;
+      // Ghost-cancel (2026-07-02): did the player land the moved chip on one of
+      // this turn's ghost preview cells? If so the engine cancelled that spawn (no
+      // relocation). Only a NON-clearing move spawns, so a clearing move can never
+      // cancel a ghost. Read from the PRE-move preview -- state.nextPreview is
+      // still the pre-move queue here, before the reassignment below.
+      const ghostCancelHit =
+        outcome.clears.length === 0 &&
+        state.nextPreview
+          .slice(0, effectiveBalance.spawn_per_turn)
+          .some((p) => p.row === coord.row && p.col === coord.col);
       // clearedKeys (a Set) feeds the bonus-wave centroid; clearedColorMap
       // (cellKey -> run-group) drives the per-motif burst colour (ADR-0028).
       const clearedKeys = new Set<string>();
@@ -810,6 +858,9 @@ const mount: GameMount = async (container, options) => {
       if (outcome.spawnedAt.length > 0) {
         await Promise.all(outcome.spawnedAt.map((c) => boardView.showLandBounce(c)));
       }
+      // Fire-and-forget positive wash on the cell where the player cancelled a
+      // ghost by landing on it -- plays after the board settles, never gates.
+      if (ghostCancelHit) boardView.showGhostCancel(coord);
       if (spawnCascadeClear) {
         await boardView.showClearFlash(clearedColorMap, {
           peakScale,
@@ -1015,6 +1066,21 @@ const mount: GameMount = async (container, options) => {
         theme = newTheme;
         settingsState.themeId = newTheme.id;
         updateAppPref({ selected_theme: newTheme.id });
+      },
+      onDifficultyChange(nextDifficulty) {
+        // A tier change starts a FRESH run at the new difficulty -- spawn count
+        // cannot change mid-run without desyncing the committed RNG draw order
+        // (Fowler). Mirrors Restart: commit any mid-run best first (high_scores +
+        // streak + recent_scores survive via abandonCurrentRun), save the new pref
+        // as the next-run default, and reload in the SAME mode. The daily is
+        // pref-independent, so there a tier change only updates the Infinite/Timed
+        // default -- no abandon, no reload (the current daily run is untouched).
+        settingsState.difficulty = nextDifficulty;
+        updateAppPref({ difficulty: nextDifficulty });
+        if (isDailyMode) return;
+        runRecords.abandonCurrentRun();
+        setReplayMode(save.mode);
+        window.location.reload();
       },
       onReduceMotionChange(enabled) {
         settingsState.reduceMotion = enabled;

@@ -13,11 +13,13 @@ import { SAVE_KEY_APP, readJson, writeJson } from "@/shared/save/index.js";
 import { ThemeIndexSchema } from "@/shared/schemas/theme-index.schema.js";
 import { assetPaths } from "@/shared/asset-paths.js";
 import type { TileSize } from "./board-view.js";
+import type { Difficulty } from "../difficulty.js";
 
 // ---- Public types ----------------------------------------------------------
 
 export type SettingsState = {
   themeId: string;
+  difficulty: Difficulty;
   reduceMotion: boolean;
   pathPreviewEnabled: boolean;
   showNextPreview: boolean;
@@ -27,6 +29,7 @@ export type SettingsState = {
 
 export type SettingsActions = {
   readonly onThemeChange: (themeId: string) => Promise<void> | void;
+  readonly onDifficultyChange: (difficulty: Difficulty) => void;
   readonly onReduceMotionChange: (enabled: boolean) => void;
   readonly onPathPreviewChange: (enabled: boolean) => void;
   readonly onShowNextPreviewChange: (enabled: boolean) => void;
@@ -91,6 +94,12 @@ export const AppPrefsSchema = z
     // falls back to "medium" at the call site, so no schema_version bump /
     // read-side migration is needed (Holy Law #11, additive case).
     tile_size: z.enum(TILE_SIZE_VALUES).optional(),
+    // Last-picked difficulty tier (2026-07-02) = the DEFAULT for the next
+    // Infinite/Timed run only. The RUNNING tier lives on the save's in_progress
+    // (so reload resumes it); this is just the picker default. Additive +
+    // optional like tile_size -- an older blob parses and falls back to
+    // DEFAULT_DIFFICULTY at the call site. No schema_version bump.
+    difficulty: z.enum(["easy", "medium", "hard"]).optional(),
     // Line-clear animation style: VESTIGIAL since ADR-0032 retired the picker
     // (the clear is now one signature). Kept as a tolerated/ignored optional
     // field so a returning player's persisted value still parses under
@@ -153,30 +162,50 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function makeSection(title: string): HTMLElement {
-  const wrap = el("section", "flex flex-col gap-2");
-  wrap.appendChild(el("h3", "text-xs uppercase tracking-wider text-yn-muted", title));
+// Section wrapper. The heading stays a REAL <h3> (a11y landmark + the e2e
+// "Navigate" heading selector keys off it), but was restyled 2026-07-02 from
+// shouting UPPERCASE + wide tracking to a small normal-case muted label; groups
+// are set apart by a 1px hairline rule + top padding instead of a loud header
+// (Jony). `divider = false` for the first in-body group so it has no rule above.
+function makeSection(title: string, divider = true): HTMLElement {
+  const wrap = el(
+    "section",
+    divider ? "flex flex-col gap-2 border-t border-yn-border pt-4" : "flex flex-col gap-2",
+  );
+  wrap.appendChild(el("h3", "text-xs font-semibold text-yn-muted", title));
   return wrap;
 }
 
+// iOS-style sliding switch (Jony 2026-07-02): a track + knob replaces the old
+// "On"/"Off" word-pill so the Preferences group reads like a game menu, not a
+// form. role=switch + aria-checked are preserved (a11y + the e2e switch
+// selectors), and the label text stays EXACT (tests locate the row by it). The
+// knob slide is a compositor-only transform; the media query drops it under
+// reduce-motion. The knob POSITION is the state -- no On/Off words.
 function makeToggle(
   label: string,
   initial: boolean,
   onChange: (v: boolean) => void,
 ): HTMLDivElement {
-  const row = el("div", "flex items-center justify-between gap-3");
+  const row = el("div", "flex items-center justify-between gap-3 py-1");
   row.appendChild(el("span", "text-sm text-yn-ink", label));
   const btn = document.createElement("button");
   btn.type = "button";
   btn.setAttribute("role", "switch");
+  btn.setAttribute("aria-label", label);
+  const knob = el(
+    "span",
+    "pointer-events-none absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform motion-reduce:transition-none",
+  );
   let on = initial;
   const apply = (): void => {
     btn.setAttribute("aria-checked", on ? "true" : "false");
-    btn.className = on
-      ? "px-3 py-1 rounded-full text-xs font-semibold bg-yn-accent text-white border border-yn-accent"
-      : "px-3 py-1 rounded-full text-xs font-semibold bg-yn-tile text-yn-muted border border-yn-border";
-    btn.textContent = on ? "On" : "Off";
+    btn.className =
+      "relative inline-flex shrink-0 w-11 h-6 rounded-full transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yn-accent " +
+      (on ? "bg-yn-accent" : "bg-yn-border");
+    knob.style.transform = on ? "translateX(20px)" : "translateX(0)";
   };
+  btn.appendChild(knob);
   apply();
   btn.addEventListener("click", () => {
     on = !on;
@@ -198,6 +227,11 @@ function makeSegmented<T extends string>(
   options: readonly { readonly value: T; readonly label: string }[],
   initial: T,
   onChange: (value: T) => void,
+  // Optional one-line helper for the SELECTED value only (2026-07-02). Difficulty
+  // uses it ("2 chips a turn - a balanced pace.") so "Hard" alone is never
+  // ambiguous; three static description lines would re-introduce the clutter we
+  // are removing. Tile size passes nothing, so its behaviour is unchanged.
+  describe?: (value: T) => string,
 ): HTMLElement {
   const wrap = el("div", "flex flex-col gap-1.5");
   wrap.appendChild(el("span", "text-sm text-yn-ink", label));
@@ -208,6 +242,8 @@ function makeSegmented<T extends string>(
   group.setAttribute("role", "radiogroup");
   group.setAttribute("aria-label", label);
   let current: T = initial;
+  const helper =
+    describe !== undefined ? el("p", "text-xs text-yn-muted", describe(current)) : null;
   const segments: { value: T; btn: HTMLButtonElement }[] = [];
   const style = (btn: HTMLButtonElement, on: boolean): void => {
     btn.className = on
@@ -225,25 +261,30 @@ function makeSegmented<T extends string>(
       if (current === opt.value) return;
       current = opt.value;
       for (const s of segments) style(s.btn, s.value === current);
+      if (helper !== null && describe !== undefined) helper.textContent = describe(current);
       onChange(current);
     });
     segments.push({ value: opt.value, btn });
     group.appendChild(btn);
   }
   wrap.appendChild(group);
+  if (helper !== null) wrap.appendChild(helper);
   return wrap;
 }
 
-function makeDestructiveButton(
+// Demoted destructive action (Jony 2026-07-02): a quiet muted underline LINK, not
+// a bordered button, so Reset / Clear read as rare exits rather than primary
+// actions. The button NAME + the inline "Are you sure?" confirm are preserved.
+function makeDestructiveLink(
   label: string,
   confirmLabel: string,
   onConfirm: () => Promise<void> | void,
 ): HTMLElement {
-  const wrap = el("div", "flex flex-col gap-2");
+  const wrap = el("div", "flex flex-col gap-1");
   const button = document.createElement("button");
   button.type = "button";
   button.className =
-    "px-4 py-2 rounded-lg bg-yn-tile text-yn-accent border border-yn-border hover:bg-orange-200 text-sm self-start";
+    "self-start text-xs text-yn-muted underline underline-offset-2 hover:text-yn-ink";
   button.textContent = label;
   let confirmRow: HTMLElement | null = null;
   button.addEventListener("click", () => {
@@ -252,15 +293,14 @@ function makeDestructiveButton(
     row.appendChild(el("span", "text-xs text-yn-muted", "Are you sure?"));
     const yes = document.createElement("button");
     yes.type = "button";
-    yes.className =
-      "px-3 py-1 rounded-lg bg-yn-accent text-white border border-yn-accent text-xs font-semibold";
+    yes.className = "px-2 py-0.5 rounded bg-yn-accent text-white text-xs font-semibold";
     yes.textContent = confirmLabel;
     yes.addEventListener("click", () => {
       void onConfirm();
     });
     const no = document.createElement("button");
     no.type = "button";
-    no.className = "px-3 py-1 rounded-lg bg-yn-tile text-yn-muted border border-yn-border text-xs";
+    no.className = "px-2 py-0.5 rounded text-yn-muted text-xs hover:text-yn-ink";
     no.textContent = "Cancel";
     no.addEventListener("click", () => {
       row.remove();
@@ -274,6 +314,21 @@ function makeDestructiveButton(
   return wrap;
 }
 
+// Difficulty picker options + the one-line blurb for the SELECTED tier. Kept next
+// to the drawer (its only consumer), like the tile-size list. The blurb surfaces
+// the most legible levers per tier (spawn count + the mercy/none extreme) so the
+// label is never ambiguous without three static description lines.
+const DIFFICULTY_OPTIONS: readonly { readonly value: Difficulty; readonly label: string }[] = [
+  { value: "easy", label: "Easy" },
+  { value: "medium", label: "Medium" },
+  { value: "hard", label: "Hard" },
+];
+function difficultyBlurb(d: Difficulty): string {
+  if (d === "easy") return "1 chip a turn, fewer colours, unlimited shuffles.";
+  if (d === "hard") return "3 chips a turn, more colours, no shuffle.";
+  return "2 chips a turn - a balanced pace.";
+}
+
 // ---- openSettingsDrawer ----------------------------------------------------
 
 export function openSettingsDrawer(
@@ -285,7 +340,7 @@ export function openSettingsDrawer(
   const backdrop = el("div", "fixed inset-0 bg-black/50 z-40");
   const drawer = el(
     "aside",
-    "fixed top-0 right-0 h-full w-80 max-w-[80vw] bg-yn-tile border-l border-yn-border shadow-xl overflow-y-auto p-6 flex flex-col gap-6 z-50",
+    "fixed top-0 right-0 h-full w-80 max-w-[80vw] bg-yn-tile border-l border-yn-border shadow-xl overflow-y-auto p-6 flex flex-col gap-4 z-50",
   );
   drawer.setAttribute("role", "dialog");
   // Drawer renamed "Settings" -> "Menu" 2026-06-08 (ADR-0019). It now
@@ -372,7 +427,7 @@ export function openSettingsDrawer(
   // skips the destructive confirm because abandoning a run is a
   // normal play action; Clear high scores stays under Danger zone
   // with the confirm.
-  const navigateSection = makeSection("Navigate");
+  const navigateSection = makeSection("Navigate", false);
   const backToHomeBtn = document.createElement("button");
   backToHomeBtn.type = "button";
   backToHomeBtn.className =
@@ -408,48 +463,53 @@ export function openSettingsDrawer(
   });
   navigateSection.append(backToHomeBtn, restartBtn, switchModeBtn);
 
-  const helpSection = makeSection("Help");
+  // Difficulty picker (2026-07-02): segmented Easy / Medium / Hard with a one-line
+  // blurb for the selected tier, placed high (right after the Navigate actions)
+  // because it changes the RUN, unlike the display prefs. Changing it starts a
+  // fresh run at the new tier (see the host onDifficultyChange); the daily mode
+  // ignores it. The segmented control's own "Difficulty" label is the group
+  // heading -- no separate h3, so there is no redundant "Difficulty / Difficulty".
+  const difficultySection = el("section", "flex flex-col gap-2 border-t border-yn-border pt-4");
+  difficultySection.appendChild(
+    makeSegmented<Difficulty>(
+      "Difficulty",
+      DIFFICULTY_OPTIONS,
+      state.difficulty,
+      (d) => actions.onDifficultyChange(d),
+      difficultyBlurb,
+    ),
+  );
+
+  // Footer (Jony 2026-07-02): quiet info links (How to play / High Scores) over
+  // demoted danger links (Reset game / Clear high scores), pinned to the bottom
+  // via mt-auto. The old "Help", "Scores", and "Danger zone" heading sections are
+  // gone -- rare actions do not earn a shouting header -- but every button NAME is
+  // preserved for the e2e selectors + a11y, and the destructive confirm is intact.
+  const footer = el("section", "mt-auto flex flex-col gap-3 border-t border-yn-border pt-4");
+  const infoRow = el("div", "flex items-center gap-5");
   const helpBtn = document.createElement("button");
   helpBtn.type = "button";
-  helpBtn.className =
-    "px-4 py-2 rounded-lg bg-yn-tile text-yn-ink border border-yn-border hover:bg-orange-200 text-sm self-start";
+  helpBtn.className = "text-sm text-yn-ink hover:text-yn-accent";
   helpBtn.textContent = "How to play";
   helpBtn.addEventListener("click", () => {
     actions.onShowHowToPlay();
   });
-  helpSection.appendChild(helpBtn);
-
-  const scoresSection = makeSection("Scores");
   const scoresBtn = document.createElement("button");
   scoresBtn.type = "button";
-  scoresBtn.className =
-    "px-4 py-2 rounded-lg bg-yn-tile text-yn-ink border border-yn-border hover:bg-orange-200 text-sm self-start";
+  scoresBtn.className = "text-sm text-yn-ink hover:text-yn-accent";
   scoresBtn.textContent = "High Scores";
   scoresBtn.addEventListener("click", () => {
     actions.onShowLeaderboard();
   });
-  scoresSection.appendChild(scoresBtn);
-
-  // Danger zone: keeps "Reset game" for parity (same code path as the
-  // Navigate-section "Restart this game" today; reserved for a future
-  // PR that wants to add stronger confirm copy here). "Clear high
-  // scores" stays here -- destroys cross-run state and earns the
-  // destructive-confirm UX.
-  const dangerSection = makeSection("Danger zone");
-  dangerSection.append(
-    makeDestructiveButton("Reset game", "Reset", () => actions.onResetGame()),
-    makeDestructiveButton("Clear high scores", "Clear", () => actions.onClearHighScores()),
+  infoRow.append(helpBtn, scoresBtn);
+  const dangerRow = el("div", "flex items-center gap-5");
+  dangerRow.append(
+    makeDestructiveLink("Reset game", "Reset", () => actions.onResetGame()),
+    makeDestructiveLink("Clear high scores", "Clear", () => actions.onClearHighScores()),
   );
+  footer.append(infoRow, dangerRow);
 
-  drawer.append(
-    header,
-    navigateSection,
-    themeSection,
-    displaySection,
-    helpSection,
-    scoresSection,
-    dangerSection,
-  );
+  drawer.append(header, navigateSection, difficultySection, themeSection, displaySection, footer);
 
   // Close lifecycle (Escape, backdrop, explicit close button).
   let closed = false;

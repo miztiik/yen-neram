@@ -122,6 +122,14 @@
 .yn-cell-blocker-flash .yn-cell-bg {
   animation: yn-cell-bg-blocker-flash 380ms ease-out;
 }
+/* Ghost-cancel sparkle (2026-07-02): the player moved a chip ONTO a ghost
+   preview cell, cancelling the incoming chip. A warm accent wash on the cell
+   background rewards it -- accent = "good", mirroring the red blocker wash =
+   "no". Fill only (compositor-friendly, no layout, no filtered-motif transform
+   per ADR-0040). */
+.yn-cell-ghost-cancel .yn-cell-bg {
+  animation: yn-cell-bg-ghost-cancel 500ms ease-out;
+}
 .yn-cell-landing .yn-motif {
   animation: yn-land 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
@@ -189,6 +197,20 @@
     fill: #ffffff;
   }
 }
+/* Warm accent pulse for a cancelled ghost spawn (see .yn-cell-ghost-cancel).
+   Peak orange-300 (#fdba74) reads as a positive "nice" on the board without the
+   shout of the reward wave; returns to white so the next render paints normally. */
+@keyframes yn-cell-bg-ghost-cancel {
+  0% {
+    fill: #ffffff;
+  }
+  35% {
+    fill: #fdba74;
+  }
+  100% {
+    fill: #ffffff;
+  }
+}
 /* Drop-and-settle land bounce. The peak scale is per-tile-size (ADR-0026):
    `--yn-land-peak` is set on the SVG root by board-view.ts so the bounce peak
    reaches -- but never crosses -- the cell edge for the active tier. Fallback
@@ -234,6 +256,7 @@
   .yn-cell-shake,
   .yn-cell-shake .yn-cell-bg,
   .yn-cell-blocker-flash .yn-cell-bg,
+  .yn-cell-ghost-cancel .yn-cell-bg,
   .yn-cell-settling .yn-motif,
   .yn-cell-landing .yn-motif {
     animation-duration: 1ms !important;
