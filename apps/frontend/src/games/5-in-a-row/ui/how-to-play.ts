@@ -39,8 +39,17 @@ const SECTIONS: readonly Section[] = [
   [
     "After every move",
     [
-      "If your move did not clear a line, 3 new pieces appear. The 3 pieces shown in the top right are the ones about to spawn - plan around them.",
-      "If your move did clear, no new pieces spawn this turn.",
+      "If your move did not clear a line, new pieces appear - one on Easy, two on Medium, three on Hard. The faint ghost pieces show exactly where they will land, so plan around them.",
+      "Land your piece ON a ghost cell to CANCEL that incoming piece: the cell flashes orange and nothing takes its place. A handy way to thin the flood.",
+      "If your move did clear a line, no new pieces spawn this turn.",
+    ],
+  ],
+  [
+    "Difficulty",
+    [
+      "Pick Easy, Medium, or Hard in the pause menu. It sets how many pieces spawn each turn: one, two, or three.",
+      "Easy also uses fewer colours, starts you with an almost-finished line, and gives unlimited shuffles. Hard uses more colours, no head start, and no shuffle. Medium sits in between.",
+      "Changing difficulty starts a fresh board. The daily Max Points challenge always runs at a fixed difficulty so everyone competes on the same board.",
     ],
   ],
   [

@@ -89,6 +89,10 @@ const SHAKE_MS = 200;
 // duration in board-view.css `yn-cell-bg-blocker-flash`; this constant
 // is the safety-fallback for animationend not firing.
 const BLOCKER_FLASH_MS = 380;
+// Lifetime of the positive accent wash when the player lands a chip on a ghost
+// preview cell (cancelling that spawn, 2026-07-02). Safety-fallback for
+// animationend; the 500ms keyframe is yn-cell-bg-ghost-cancel in board-view.css.
+const GHOST_CANCEL_MS = 500;
 const CLEAR_MS = 400;
 const SPLASH_TAIL_MS = 150;
 const SPLASH_RADIUS = 14;
@@ -162,6 +166,10 @@ export type BoardView = {
   // forget (no promise) -- the shake animation governs the input gate;
   // this is decorative reinforcement that plays in parallel.
   showBlockersFlash(coords: readonly Coord[]): void;
+  // Positive accent wash on a cell where the player landed on a ghost preview,
+  // cancelling the incoming chip (2026-07-02). Fire-and-forget (no promise) --
+  // it is a reward acknowledgement, not an input gate.
+  showGhostCancel(coord: Coord): void;
   showPathTrace(path: readonly Coord[]): Promise<void>;
   showPathPreview(path: readonly Coord[]): void;
   clearPathPreview(): void;
@@ -491,6 +499,25 @@ export function createBoardView(options: BoardViewOptions): BoardView {
       // reduce-motion media query drops the keyframe to 1ms, etc).
       window.setTimeout(onEnd, BLOCKER_FLASH_MS + 80);
     }
+  }
+
+  // Positive accent wash on the cell where the player landed on a ghost preview,
+  // cancelling the incoming chip (council 2026-07-02). Fire-and-forget like
+  // showBlockersFlash -- a reward acknowledgement, not an input gate. Animates the
+  // cell BACKGROUND fill only (never the filtered motif's transform, per
+  // ADR-0040). Warm accent = "good", mirroring the red blocker wash = "no".
+  function showGhostCancel(coord: Coord): void {
+    const g = getCellG(coord.row, coord.col);
+    if (g === null) return;
+    g.classList.remove("yn-cell-ghost-cancel");
+    void g.getBoundingClientRect();
+    g.classList.add("yn-cell-ghost-cancel");
+    const onEnd = (): void => {
+      g.classList.remove("yn-cell-ghost-cancel");
+      g.removeEventListener("animationend", onEnd);
+    };
+    g.addEventListener("animationend", onEnd, { once: true });
+    window.setTimeout(onEnd, GHOST_CANCEL_MS + 80);
   }
 
   async function showLandBounce(coord: Coord): Promise<void> {
@@ -1003,6 +1030,7 @@ export function createBoardView(options: BoardViewOptions): BoardView {
     clearReachabilityHints,
     showShake,
     showBlockersFlash,
+    showGhostCancel,
     showPathTrace,
     showPathPreview,
     clearPathPreview,

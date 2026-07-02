@@ -234,6 +234,69 @@ test.describe("full v1 flow", () => {
     await expect(motifAfter).toHaveAttribute("width", "35", { timeout: 5_000 });
   });
 
+  test("difficulty: picking Easy persists the pref, restarts the run, and resumes the tier on reload", async ({
+    page,
+  }) => {
+    await page.goto(GAME_URL);
+    await page.getByRole("button", { name: "Infinite" }).click();
+    await expect(page.locator("svg.yn-board-svg")).toBeVisible({ timeout: 5_000 });
+
+    // Open Menu -> Difficulty -> Easy. Picking a NEW tier commits the run and
+    // reloads fresh at the new difficulty (like Restart), so the board returns.
+    // The Difficulty radiogroup is scoped by its aria-label because the Tile-size
+    // control also has a "Medium" radio.
+    await page.getByRole("button", { name: "Open menu" }).click();
+    const drawer = page.getByRole("dialog", { name: "Menu" });
+    await expect(drawer).toBeVisible({ timeout: 1_000 });
+    const difficulty = drawer.getByRole("radiogroup", { name: "Difficulty" });
+    const easy = difficulty.getByRole("radio", { name: "Easy" });
+    await expect(easy).toHaveAttribute("aria-checked", "false"); // default is Medium
+    await easy.click();
+
+    await expect(page.locator("svg.yn-board-svg")).toBeVisible({ timeout: 5_000 });
+
+    // The last-picked tier persisted to yn:app (the next-run default).
+    const prefs = await page.evaluate(() => localStorage.getItem("yn:app"));
+    expect((JSON.parse(prefs ?? "{}") as { difficulty?: string }).difficulty).toBe("easy");
+
+    // Reopen the Menu: Easy is the checked segment -- the run resumed at the tier.
+    await page.getByRole("button", { name: "Open menu" }).click();
+    const drawer2 = page.getByRole("dialog", { name: "Menu" });
+    await expect(drawer2).toBeVisible({ timeout: 1_000 });
+    const difficulty2 = drawer2.getByRole("radiogroup", { name: "Difficulty" });
+    await expect(difficulty2.getByRole("radio", { name: "Easy" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(difficulty2.getByRole("radio", { name: "Medium" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+  });
+
+  test("settings: display toggles are iOS switches (role=switch) and persist", async ({ page }) => {
+    // The On/Off word-pills became sliding switches (Jony 2026-07-02); role=switch
+    // + aria-checked are preserved so the control stays keyboard- + SR-usable and
+    // the persisted pref still round-trips.
+    await page.goto(GAME_URL);
+    await page.getByRole("button", { name: "Infinite" }).click();
+    await expect(page.locator("svg.yn-board-svg")).toBeVisible({ timeout: 5_000 });
+
+    await page.getByRole("button", { name: "Open menu" }).click();
+    const drawer = page.getByRole("dialog", { name: "Menu" });
+    await expect(drawer).toBeVisible({ timeout: 1_000 });
+    const reduceRow = drawer.locator("div", {
+      has: page.getByText("Reduce motion", { exact: true }),
+    });
+    const reduceSwitch = reduceRow.getByRole("switch");
+    await expect(reduceSwitch).toHaveAttribute("aria-checked", "false");
+    await reduceSwitch.click();
+    await expect(reduceSwitch).toHaveAttribute("aria-checked", "true");
+
+    const prefs = await page.evaluate(() => localStorage.getItem("yn:app"));
+    expect((JSON.parse(prefs ?? "{}") as { reduce_motion?: boolean }).reduce_motion).toBe(true);
+  });
+
   test("long-pressing an empty cell does not crash the game", async ({ page }) => {
     await page.goto(GAME_URL);
     await page.getByRole("button", { name: "Infinite" }).click();

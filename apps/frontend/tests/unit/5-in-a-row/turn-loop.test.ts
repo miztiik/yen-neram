@@ -282,6 +282,75 @@ describe("attemptMove", () => {
     expect(outcome.postMoveState.selected).toBeNull();
   });
 
+  it("landing on a ghost preview cell CANCELS that spawn (no relocation); the other spawns fire", () => {
+    // The FIRST ghost sits at (0,1) -- exactly where the player moves. Post-move
+    // that cell is occupied by the moved chip, so its spawn is cancelled (council
+    // 2026-07-02: cancel, never relocate). The other two ghosts land untouched.
+    const baseline = buildState({
+      board: createEmptyBoard(),
+      selected: { row: 0, col: 0 },
+      nextPreview: [
+        { row: 0, col: 1, kind: 2 },
+        { row: 8, col: 0, kind: 3 },
+        { row: 8, col: 1, kind: 4 },
+      ],
+      rng: createRng(42),
+    });
+    const state = placeAt(baseline, { row: 0, col: 0, runGroup: 1 });
+    const outcome = attemptMove(state, { row: 0, col: 1 }, BALANCE);
+    expect(outcome.kind).toBe("moved");
+    if (outcome.kind !== "moved") return;
+    // The moved chip occupies the ghost cell; it is NOT counted as a spawn.
+    expect(getCell(outcome.postMoveState.board, 0, 1)).toEqual({ runGroup: 1 });
+    // Only 2 of the 3 previews landed -- the cancelled one did not reappear.
+    expect(outcome.spawnedAt.length).toBe(2);
+    expect(outcome.spawnedAt).toContainEqual({ row: 8, col: 0 });
+    expect(outcome.spawnedAt).toContainEqual({ row: 8, col: 1 });
+    expect(getCell(outcome.postMoveState.board, 8, 0)).toEqual({ runGroup: 3 });
+    expect(getCell(outcome.postMoveState.board, 8, 1)).toEqual({ runGroup: 4 });
+    // Total filled = 1 moved chip + 2 spawns = 3. A 4th cell would mean the
+    // cancelled spawn had relocated -- the exact behaviour that was removed.
+    expect(countFilled(outcome.postMoveState.board)).toBe(3);
+  });
+
+  it("on a 1-spawn (Easy) tuning, landing on the only ghost cancels the whole spawn", () => {
+    const EASY = { ...BALANCE, spawn_per_turn: 1, preview_count: 1 };
+    const baseline = buildState({
+      board: createEmptyBoard(),
+      selected: { row: 0, col: 0 },
+      nextPreview: [{ row: 0, col: 1, kind: 2 }],
+      rng: createRng(7),
+    });
+    const state = placeAt(baseline, { row: 0, col: 0, runGroup: 1 });
+    const outcome = attemptMove(state, { row: 0, col: 1 }, EASY);
+    expect(outcome.kind).toBe("moved");
+    if (outcome.kind !== "moved") return;
+    // The single incoming chip is cancelled: nothing spawns anywhere.
+    expect(outcome.spawnedAt.length).toBe(0);
+    expect(countFilled(outcome.postMoveState.board)).toBe(1);
+    expect(getCell(outcome.postMoveState.board, 0, 1)).toEqual({ runGroup: 1 });
+  });
+
+  it("a move that does NOT land on a ghost still spawns the full count (control)", () => {
+    const baseline = buildState({
+      board: createEmptyBoard(),
+      selected: { row: 0, col: 0 },
+      nextPreview: [
+        { row: 8, col: 0, kind: 2 },
+        { row: 8, col: 1, kind: 3 },
+        { row: 8, col: 2, kind: 4 },
+      ],
+      rng: createRng(42),
+    });
+    const state = placeAt(baseline, { row: 0, col: 0, runGroup: 1 });
+    // Destination (0,1) is not one of the ghost cells, so all 3 spawn.
+    const outcome = attemptMove(state, { row: 0, col: 1 }, BALANCE);
+    expect(outcome.kind).toBe("moved");
+    if (outcome.kind !== "moved") return;
+    expect(outcome.spawnedAt.length).toBe(3);
+    expect(countFilled(outcome.postMoveState.board)).toBe(4);
+  });
+
   it("clears a 5-line, scores 5, and skips spawning on the clearing turn", () => {
     // 4-cell horizontal run row 4 cols 0..3 runGroup 1.
     // Source motif runGroup 1 at (0, 4); path down column 4 is empty.
@@ -342,14 +411,15 @@ describe("attemptMove", () => {
   it("triggers gameOver when the move fills the last empty cell", () => {
     // 80 cells filled with a no-line 4-coloring; the single empty cell is (0, 1).
     // Source is the (0, 0) motif (runGroup 1 per the coloring). After moving
-    // (0, 0) -> (0, 1), the implementation spawns into the only remaining empty
-    // cell (0, 0). The coloring is constructed so neither the move nor any
-    // possible spawn colour forms a 5-line, so the board ends fully filled.
+    // (0, 0) -> (0, 1), the only empty cell is (0, 0); the FIRST preview points
+    // there, so its spawn fills it (the other two previews sit on occupied cells
+    // and cancel -- 2026-07-02, no relocation). The coloring is line-safe, so the
+    // board ends fully filled and rollPreview finds no empty cell -> gameOver.
     const baseline = buildState({
       board: createEmptyBoard(),
       selected: { row: 0, col: 0 },
       nextPreview: [
-        { row: 4, col: 4, kind: 1 },
+        { row: 0, col: 0, kind: 1 },
         { row: 5, col: 5, kind: 2 },
         { row: 6, col: 6, kind: 3 },
       ],
