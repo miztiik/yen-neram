@@ -803,6 +803,22 @@ export function createBoardView(options: BoardViewOptions): BoardView {
             "aria-label",
             `Empty cell at row ${String(from.row + 1)}, column ${String(from.col + 1)}`,
           );
+          // Keep the diff-render cache (setBoard, P0) in sync with this imperative
+          // hand-off. Without it, a move that COMPLETES a line by landing on a
+          // previously-EMPTY cell desyncs: the dest cache stayed "e", so when the
+          // clear empties that cell the next setBoard sees cache == committed ==
+          // "e" and SKIPS it -- leaving the moved chip in the DOM, which reverts
+          // to visible once yn-cell-clearing is removed on animationend (a ghost
+          // chip on a "cleared" line). Recording the true post-hand-off signatures
+          // makes the clear's setBoard rebuild (m:<rg> != e) and empty the cell.
+          const fromCacheRow = renderedCache[from.row];
+          if (fromCacheRow !== undefined) fromCacheRow[from.col] = "e";
+          if (toG !== null) {
+            const toCacheRow = renderedCache[to.row];
+            if (toCacheRow !== undefined) {
+              toCacheRow[to.col] = `m:${landed.getAttribute("data-run-group") ?? ""}`;
+            }
+          }
           resolve();
         };
         try {

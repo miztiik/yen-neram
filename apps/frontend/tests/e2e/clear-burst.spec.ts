@@ -90,5 +90,25 @@ test.describe("clear-burst per-motif colour (ADR-0028)", () => {
     expect(result.splash).not.toContain("244, 114, 182");
     // Ring, not a filled disc.
     expect(result.fill).toBe("none");
+
+    // Regression (diff-render, P0): the mover LANDED on (0,0), a previously-empty
+    // cell that is part of the cleared line. The slide hand-off must sync the diff
+    // cache, or setBoard skips (0,0) when the clear empties it (cache == committed
+    // == "e") and the moved chip reverts to visible -- a ghost chip on a "cleared"
+    // line. A move-triggered clear spawns nothing, so every cleared cell must end
+    // EMPTY once the burst settles.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() =>
+            ["0,0", "0,1", "0,2", "0,3", "0,4"].every((key) => {
+              const parts = key.split(",");
+              const g = document.querySelector(`[data-r="${parts[0]}"][data-c="${parts[1]}"]`);
+              return g !== null && g.querySelector("image.yn-motif") === null;
+            }),
+          ),
+        { timeout: 5_000 },
+      )
+      .toBe(true);
   });
 });
