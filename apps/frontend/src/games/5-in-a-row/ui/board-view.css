@@ -52,8 +52,8 @@
      with the piece during the bounce -- free drop-and-settle weight. */
   filter: drop-shadow(0 2px 2px var(--yn-chip-shadow, rgba(30, 27, 75, 0.3)));
   transition:
-    transform 200ms ease-out,
-    opacity 200ms ease-in-out;
+    transform 140ms ease-out,
+    opacity 140ms ease-in-out;
 }
 /* Preview motifs (next-turn pieces shown on their landing cells) are sized
    smaller than real pieces in board-view.ts (PREVIEW_SIZE vs MOTIF_SIZE),
@@ -97,7 +97,7 @@
      player reported as "vibrating". Motion on the transition, stillness on the
      hold: the piece pops up once and holds at 1.08; the static halo carries the
      selected state from then on (Carmack + Jony council). */
-  animation: yn-select-in 220ms ease-out forwards;
+  animation: yn-select-in 150ms ease-out forwards;
   /* Selection halo decoupled from the brand accent (ADR-0027): a hueless
      dark lift reads as "raised off the cell" against ANY motif/theme. Was
      var(--yn-accent) (orange), which clashed with cool motifs like the

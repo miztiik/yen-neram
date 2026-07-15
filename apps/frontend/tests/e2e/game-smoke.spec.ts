@@ -238,13 +238,15 @@ test.describe("game smoke", () => {
   test("a tap made during the move animation is buffered and replayed (not dropped)", async ({
     page,
   }) => {
-    // Regression (ADR-0029): a scoring move locks input for up to ~1.8s
-    // (slide + land + clear + reward wave). On touch the player's NEXT move
-    // -- two taps, select-source then tap-destination -- was silently
-    // dropped by the `if (isAnimating) return;` gate, the reported "second
-    // touch not registering" bug. We now buffer the taps and replay them on
-    // settle. This proves a tap fired DURING the animation is honoured once
-    // it ends instead of vanishing.
+    // Regression (ADR-0029): the player's NEXT move -- two taps, select-source
+    // then tap-destination -- was silently dropped by the `if (isAnimating)
+    // return;` gate while a move animated, the reported "second touch not
+    // registering" bug. We buffer taps made during the gated window and replay
+    // them on settle. The gated window is now just the slide (the settle + spawn
+    // pop-in are fire-and-forget cosmetics that no longer freeze input), so the
+    // second tap is fired in the SAME synchronous turn as the move tap --
+    // isAnimating is already true, so the tap is buffered (not applied) and then
+    // replayed once the slide ends, instead of vanishing.
     await page.goto("/play/5-in-a-row/");
     const board = page.locator("svg.yn-board-svg");
     await expect(board).toBeVisible({ timeout: 5_000 });
@@ -323,12 +325,13 @@ test.describe("game smoke", () => {
       tap(src.r, src.c); // select the source
       await sleep(60);
       const sourceSelected = selectedAt(src.r, src.c);
-      tap(dst.r, dst.c); // start the move -> input locks
-      await sleep(150); // mid-animation
-      const tappedSecond = tap(second.r, second.c); // dropped pre-fix
-      await sleep(80);
+      tap(dst.r, dst.c); // start the move -> isAnimating locks synchronously
+      // Fire the second tap in the SAME synchronous turn: isAnimating is already
+      // true, so onCellTap buffers it (no render) rather than applying it. This
+      // is deterministic -- it does not race the ~150ms slide.
+      const tappedSecond = tap(second.r, second.c); // dropped pre-fix; buffered now
       const secondSelectedMidAnim = selectedAt(second.r, second.c);
-      await sleep(1300); // settle + microtask replay
+      await sleep(1300); // slide ends (~150ms) -> flush replays the buffered tap
       const secondSelectedAfterSettle = selectedAt(second.r, second.c);
       return {
         error: null as string | null,
@@ -342,8 +345,8 @@ test.describe("game smoke", () => {
     expect(outcome.error, "found a usable source/second cell pair").toBeNull();
     expect(outcome.sourceSelected, "source tap selects the piece").toBe(true);
     expect(outcome.tappedSecond, "second tap dispatched during the animation").toBe(true);
-    // Input is still locked while the move animates, so the buffered tap is
-    // NOT applied yet.
+    // Input was locked (isAnimating) when the second tap fired, so it was
+    // buffered, NOT applied yet.
     expect(outcome.secondSelectedMidAnim, "second tap is buffered, not applied mid-animation").toBe(
       false,
     );
