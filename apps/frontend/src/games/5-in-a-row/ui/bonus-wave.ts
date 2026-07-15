@@ -8,6 +8,7 @@
 // `board-view.css`. This file is the DOM staging glue.
 
 import type { BonusPill } from "./bonus-pills.js";
+import { CELL_SIZE } from "./board-view.js";
 
 const WAVE_CONTAINER_CLASS = "yn-bonus-wave";
 const PILL_CLASS = "yn-bonus-pill";
@@ -150,35 +151,39 @@ export function createBonusWave(timing: WaveTiming): BonusWave {
  * Used as the spawn point for the bonus-wave stack.
  *
  * The keys are the same "{r},{c}" strings the engine emits in
- * `LineDetectResult.cells`. The function resolves each cell's
- * on-screen position by querying the corresponding `<g data-r="..."
- * data-c="...">` element inside the SVG. Returns the SVG's centre as
- * a graceful fallback if no cells resolve (defensive: never NaN).
+ * `LineDetectResult.cells`. Positions are resolved from GEOMETRY -- a single
+ * getBoundingClientRect on the SVG plus the deterministic cell grid (CELL_SIZE)
+ * -- instead of a querySelector + getBoundingClientRect per cell, which forced
+ * one layout reflow per cleared cell on the reward path. The board's viewBox is
+ * square and fills its square slab with no letterbox (ADR-0031), so the
+ * user-unit -> screen scale is uniform. Returns the SVG centre as a graceful
+ * fallback if no cells resolve (defensive: never NaN).
  */
 export function centroidOfClearedCells(
   svg: SVGSVGElement,
   cellKeys: ReadonlySet<string>,
 ): ScreenPoint {
+  const svgRect = svg.getBoundingClientRect();
+  const viewSize = svg.viewBox.baseVal.width;
+  const scale = viewSize > 0 ? svgRect.width / viewSize : 1;
   let sumX = 0;
   let sumY = 0;
   let count = 0;
   for (const key of cellKeys) {
     const parts = key.split(",");
-    const r = parts[0];
-    const c = parts[1];
-    if (r === undefined || c === undefined) continue;
-    const g = svg.querySelector(`g[data-r="${r}"][data-c="${c}"]`);
-    if (g === null) continue;
-    const rect = (g as SVGGraphicsElement).getBoundingClientRect();
-    sumX += rect.left + rect.width / 2;
-    sumY += rect.top + rect.height / 2;
+    const r = Number(parts[0]);
+    const c = Number(parts[1]);
+    if (!Number.isInteger(r) || !Number.isInteger(c)) continue;
+    const userX = c * CELL_SIZE + CELL_SIZE / 2;
+    const userY = r * CELL_SIZE + CELL_SIZE / 2;
+    sumX += svgRect.left + userX * scale;
+    sumY += svgRect.top + userY * scale;
     count += 1;
   }
   if (count === 0) {
-    const fallback = svg.getBoundingClientRect();
     return {
-      x: fallback.left + fallback.width / 2,
-      y: fallback.top + fallback.height / 2,
+      x: svgRect.left + svgRect.width / 2,
+      y: svgRect.top + svgRect.height / 2,
     };
   }
   return { x: sumX / count, y: sumY / count };

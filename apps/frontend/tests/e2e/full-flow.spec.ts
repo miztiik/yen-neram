@@ -448,10 +448,41 @@ test.describe("full v1 flow", () => {
     await expect(undoBtn).toBeDisabled();
     await expect(undoBtn).toHaveAttribute("aria-disabled", "true");
 
-    // Pick a filled cell. The first 11 seeded cells (initial_seed_count
-    // in balance.json) form the starting board; any of them is a valid
-    // selection.
-    const filledCell = page.locator("[data-r][data-c]:has(image.yn-motif)").first();
+    // Pick a filled cell that has an empty orthogonal neighbour: a guaranteed
+    // one-step reachable move on the sparse early board. (The old
+    // `.yn-cell-reachable` hint this test used to locate the destination was
+    // removed as dead code -- an empty CSS rule -- so we compute the pair here.)
+    const movePair = await page.evaluate(() => {
+      const hasMotif = (el: Element | null): boolean =>
+        el !== null && el.querySelector("image.yn-motif") !== null;
+      const cellAt = (rr: number, cc: number): Element | null =>
+        document.querySelector(`[data-r="${String(rr)}"][data-c="${String(cc)}"]`);
+      const filled = Array.from(document.querySelectorAll("[data-r][data-c]")).filter((g) =>
+        hasMotif(g),
+      );
+      for (const g of filled) {
+        const r = Number(g.getAttribute("data-r"));
+        const c = Number(g.getAttribute("data-c"));
+        for (const [dr, dc] of [
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [0, 1],
+        ] as const) {
+          const nr = r + dr;
+          const nc = c + dc;
+          if (nr >= 0 && nr < 9 && nc >= 0 && nc < 9 && !hasMotif(cellAt(nr, nc))) {
+            return { src: { r, c }, dst: { r: nr, c: nc } };
+          }
+        }
+      }
+      return null;
+    });
+    expect(movePair, "found a filled cell with an empty adjacent destination").not.toBeNull();
+    const moveSrc = movePair as { src: { r: number; c: number }; dst: { r: number; c: number } };
+    const filledCell = page.locator(
+      `[data-r="${String(moveSrc.src.r)}"][data-c="${String(moveSrc.src.c)}"]`,
+    );
     await expect(filledCell).toBeVisible({ timeout: 5_000 });
     await filledCell.click();
     await expect(filledCell).toHaveClass(/yn-cell-selected/, { timeout: 1_000 });
@@ -477,11 +508,10 @@ test.describe("full v1 flow", () => {
       .locator(".yn-score-display")
       .evaluate((el) => (el as HTMLElement).style.getPropertyValue("--yn-score-count"));
 
-    // Tap a reachable empty cell. board-view sets `.yn-cell-reachable`
-    // on every empty BFS-reachable cell while a piece is selected.
-    const reachable = page.locator("[data-r][data-c].yn-cell-reachable:not(:has(image.yn-motif))");
-    await expect(reachable.first()).toBeVisible({ timeout: 2_000 });
-    await reachable.first().click();
+    // Move to the pre-computed empty adjacent destination.
+    await page
+      .locator(`[data-r="${String(moveSrc.dst.r)}"][data-c="${String(moveSrc.dst.c)}"]`)
+      .click();
 
     // Move animation + spawn lands. After it settles, undo is enabled.
     // The undo button is intentionally enabled in the finally block of

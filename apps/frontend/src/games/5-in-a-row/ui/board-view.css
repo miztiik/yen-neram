@@ -29,12 +29,6 @@
   stroke: var(--yn-grid-line, #ddd6fe);
   stroke-width: 1px;
 }
-/* No per-cell reachable highlight: the reachable BFS set on an early-game
-   board is ~80 of 81 empty cells; any visible per-cell delta floods. The
-   shake-on-invalid + long-press path preview cover the affordance. */
-.yn-cell-reachable .yn-cell-bg {
-  /* intentionally empty: leave this rule for future use */
-}
 .yn-cell-focused .yn-cell-bg {
   stroke: var(--yn-accent);
   stroke-width: 2;
