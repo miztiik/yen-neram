@@ -11,7 +11,7 @@ import {
 import { readSave, writeSave, makeFreshSave, makeFreshGame } from "./save.js";
 import { createRng } from "./engine/rng.js";
 import { countFilled, getCell } from "./engine/board.js";
-import { findPath, findReachableCells } from "./engine/pathfind.js";
+import { findPath } from "./engine/pathfind.js";
 import { breakdownChain } from "./engine/score.js";
 import { shuffleBoard } from "./engine/shuffle.js";
 import type { Board, Coord, GameMode, ModeState, PreviewItem } from "./types.js";
@@ -428,11 +428,6 @@ const mount: GameMount = async (container, options) => {
     undoUsedThisGame = true;
     setUndoEnabled(false);
     boardView.clearPathPreview();
-    if (state.selected !== null) {
-      boardView.setReachabilityHints(findReachableCells(state.board, state.selected));
-    } else {
-      boardView.clearReachabilityHints();
-    }
     render();
     // Score chip tweens DOWN to the restored score (the rAF tween handles
     // negative deltas fine; duration clamps to the min). No celebration glow --
@@ -715,11 +710,6 @@ const mount: GameMount = async (container, options) => {
         state.selected.col === coord.col;
       state = isAlreadySelected ? deselect(state) : selectCell(state, coord);
       render();
-      if (state.selected !== null) {
-        boardView.setReachabilityHints(findReachableCells(state.board, state.selected));
-      } else {
-        boardView.clearReachabilityHints();
-      }
       return;
     }
     if (state.selected === null) return;
@@ -761,7 +751,6 @@ const mount: GameMount = async (container, options) => {
         };
         snapshotCapturedThisMove = true;
       }
-      boardView.clearReachabilityHints();
       // The slide hands the moved piece node off to the destination cell
       // (showPathTrace), so there is NO full-board setBoard wedged in the
       // slide->settle seam anymore: the 81-cell teardown that used to
@@ -987,7 +976,6 @@ const mount: GameMount = async (container, options) => {
     if (e.target !== boardArea) return;
     if (isAnimating || state.selected === null) return;
     state = deselect(state);
-    boardView.clearReachabilityHints();
     boardView.clearPathPreview();
     render();
   });
@@ -999,7 +987,6 @@ const mount: GameMount = async (container, options) => {
     if (state.selected === null) return;
     e.preventDefault();
     state = deselect(state);
-    boardView.clearReachabilityHints();
     boardView.clearPathPreview();
     render();
   }

@@ -158,8 +158,6 @@ export type CellVisualState =
 export type BoardView = {
   readonly element: SVGSVGElement;
   setBoard(board: Board, preview: readonly PreviewItem[], selected: Coord | null): void;
-  setReachabilityHints(reachable: ReadonlySet<string>): void;
-  clearReachabilityHints(): void;
   showShake(coord: Coord): Promise<void>;
   // Brief red wash on the listed cells' backgrounds, used to highlight
   // pieces that fence in a tapped-but-unreachable destination. Fire-and-
@@ -439,28 +437,6 @@ export function createBoardView(options: BoardViewOptions): BoardView {
             `Empty cell at row ${String(r + 1)}, column ${String(c + 1)}`,
           );
         }
-      }
-    }
-  }
-
-  function setReachabilityHints(reachable: ReadonlySet<string>): void {
-    for (let r = 0; r < BOARD_SIZE; r++) {
-      for (let c = 0; c < BOARD_SIZE; c++) {
-        const g = getCellG(r, c);
-        if (g === null) continue;
-        if (reachable.has(cellKey(r, c))) {
-          g.classList.add("yn-cell-reachable");
-        } else {
-          g.classList.remove("yn-cell-reachable");
-        }
-      }
-    }
-  }
-
-  function clearReachabilityHints(): void {
-    for (const row of cellGs) {
-      for (const g of row) {
-        g.classList.remove("yn-cell-reachable");
       }
     }
   }
@@ -1026,8 +1002,6 @@ export function createBoardView(options: BoardViewOptions): BoardView {
   return {
     element: svg,
     setBoard,
-    setReachabilityHints,
-    clearReachabilityHints,
     showShake,
     showBlockersFlash,
     showGhostCancel,
