@@ -352,6 +352,15 @@ export function createBoardView(options: BoardViewOptions): BoardView {
     cellGs.push(row);
   }
 
+  // Per-cell rendered signature for the diff render in setBoard (P0). Seeded to
+  // "e" to match the freshly-created empty cells above (empty aria-label, no
+  // motif child, not selected), so the first setBoard only paints the cells that
+  // actually hold a piece, preview, or selection.
+  const renderedCache: string[][] = [];
+  for (let cacheR = 0; cacheR < BOARD_SIZE; cacheR++) {
+    renderedCache.push(new Array<string>(BOARD_SIZE).fill("e"));
+  }
+
   // The board's single visual edge is the slab tray (ADR-0031): the white
   // rounded panel + elevation shadow IS the board boundary now, so the old
   // in-SVG accent rim + violet glow (ADR-0021) was removed -- it was a redundant
@@ -402,26 +411,62 @@ export function createBoardView(options: BoardViewOptions): BoardView {
     }
   }
 
+  // Per-cell DIFF render (P0). Each cell's desired paint is reduced to a short
+  // SIGNATURE; a cell whose signature is unchanged since the last setBoard is
+  // skipped entirely, and a cell that only toggled selection on the SAME placed
+  // motif just flips the class (no node teardown). A plain select then touches
+  // 1-2 cells instead of re-creating ~40 drop-shadow-filtered <image> nodes
+  // across all 81 cells every render. Signatures: "e" (empty), "m:<rg>" /
+  // "m:<rg>:s" (placed motif, optionally selected), "p:<rg>" (preview ghost).
+  //
+  // The cache is reconciled against the COMMITTED board on every call, so
+  // imperative DOM mutations that bypass it (the showPathTrace node hand-off,
+  // setTheme href swaps, setTileSize resizes) stay correct: the hand-off's two
+  // cells always differ from the pre-move cache and get rebuilt, while href /
+  // size changes are orthogonal to the signature so skipping a cell preserves
+  // them.
   function setBoard(board: Board, preview: readonly PreviewItem[], selected: Coord | null): void {
     const previewMap = new Map<string, number>();
     for (const p of preview) {
       previewMap.set(cellKey(p.row, p.col), p.kind);
     }
     for (let r = 0; r < BOARD_SIZE; r++) {
+      const gRow = cellGs[r];
+      const cacheRow = renderedCache[r];
+      if (gRow === undefined || cacheRow === undefined) continue;
+      const rowCells = board[r];
       for (let c = 0; c < BOARD_SIZE; c++) {
-        const g = getCellG(r, c);
-        if (g === null) continue;
-        clearCellContent(g);
-        const rowCells = board[r];
+        const g = gRow[c];
+        if (g === undefined) continue;
         const cell = rowCells !== undefined ? rowCells[c] : null;
         const isSelected = selected !== null && selected.row === r && selected.col === c;
+
+        let sig: string;
+        if (cell !== null && cell !== undefined) {
+          sig = isSelected ? `m:${String(cell.runGroup)}:s` : `m:${String(cell.runGroup)}`;
+        } else {
+          const previewKind = previewMap.get(cellKey(r, c));
+          sig = previewKind !== undefined ? `p:${String(previewKind)}` : "e";
+        }
+
+        const prev = cacheRow[c] ?? "e";
+        if (prev === sig) continue;
+
+        // Fast path: same placed motif, only the selection changed -> flip the
+        // class and keep the node (no teardown, no filter re-raster).
+        const prevBase = prev.endsWith(":s") ? prev.slice(0, -2) : prev;
+        const sigBase = sig.endsWith(":s") ? sig.slice(0, -2) : sig;
+        if (sigBase.startsWith("m:") && prevBase === sigBase) {
+          g.classList.toggle("yn-cell-selected", isSelected);
+          cacheRow[c] = sig;
+          continue;
+        }
+
+        // Structural change: rebuild this cell's content.
+        clearCellContent(g);
         if (cell !== null && cell !== undefined) {
           g.appendChild(createMotifImage(cell.runGroup, false));
-          if (isSelected) {
-            g.classList.add("yn-cell-selected");
-          } else {
-            g.classList.remove("yn-cell-selected");
-          }
+          g.classList.toggle("yn-cell-selected", isSelected);
           g.setAttribute(
             "aria-label",
             `Piece type ${String(cell.runGroup)} at row ${String(r + 1)}, column ${String(c + 1)}`,
@@ -437,6 +482,7 @@ export function createBoardView(options: BoardViewOptions): BoardView {
             `Empty cell at row ${String(r + 1)}, column ${String(c + 1)}`,
           );
         }
+        cacheRow[c] = sig;
       }
     }
   }
