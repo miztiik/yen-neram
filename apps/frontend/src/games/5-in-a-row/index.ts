@@ -768,11 +768,10 @@ const mount: GameMount = async (container, options) => {
       // drop a frame mid-motion is gone. The piece that slid in IS the piece
       // that settles; the render() after spawns/clears reconciles the rest.
       await boardView.showPathTrace(outcome.path);
-      // A piece that SLID in never vanished, so it settles with a small impact
-      // overshoot (1 -> 1.08 -> 1), NOT the spawn pop-in (0.3 -> 1.3) that
-      // showLandBounce plays for newly spawned pieces. The 0.3-shrink right
-      // after a smooth slide was the perceived "stutter" (Jony).
-      await boardView.showMoveSettle(outcome.to);
+      // The settle overshoot (yn-settle) is fired AFTER the state commit + render
+      // as a NON-blocking cosmetic (see below), so input is no longer frozen for
+      // its 180ms every move -- the piece that SLID in never vanished, it just
+      // gives a small impact overshoot (1 -> 1.08 -> 1) as it arrives.
       const scoreBefore = state.score;
       const totalDelta = outcome.postMoveState.score - scoreBefore;
       // Three post-move shapes from the engine:
@@ -855,13 +854,18 @@ const mount: GameMount = async (container, options) => {
       }
       state = outcome.postMoveState;
       render();
-      if (outcome.spawnedAt.length > 0) {
-        await Promise.all(outcome.spawnedAt.map((c) => boardView.showLandBounce(c)));
-      }
-      // Fire-and-forget positive wash on the cell where the player cancelled a
-      // ghost by landing on it -- plays after the board settles, never gates.
-      if (ghostCancelHit) boardView.showGhostCancel(coord);
+      // Arrival cosmetics are fire-and-forget so input reopens the instant the
+      // board STATE is committed (event-driven). Awaiting the settle + spawn
+      // pop-in used to freeze input ~380ms every move -- the reported sluggish
+      // feel. Only the slide (above) and the clear burst stay gated; these
+      // bounces are pure decoration on already-final pieces, the same pattern as
+      // the fire-and-forget showBlockersFlash / showGhostCancel below. A piece
+      // that completed a line already bursted, so it has nothing to settle.
+      if (!moveTriggeredClear) void boardView.showMoveSettle(outcome.to);
       if (spawnCascadeClear) {
+        // Rare payoff path: keep the spawn pop-in -> cascade-burst sequence gated
+        // and awaited so each spawned piece visibly lands before the burst.
+        await Promise.all(outcome.spawnedAt.map((c) => boardView.showLandBounce(c)));
         await boardView.showClearFlash(clearedColorMap, {
           peakScale,
           ringCount,
@@ -869,7 +873,13 @@ const mount: GameMount = async (container, options) => {
           style: clearStyle,
           stepMs,
         });
+      } else if (outcome.spawnedAt.length > 0) {
+        // Plain move: spawns pop in without gating the next selection.
+        for (const c of outcome.spawnedAt) void boardView.showLandBounce(c);
       }
+      // Fire-and-forget positive wash on the cell where the player cancelled a
+      // ghost by landing on it -- plays after the board settles, never gates.
+      if (ghostCancelHit) boardView.showGhostCancel(coord);
       if (totalDelta > 0) {
         // Capture the committed score NOW so the count-up targets THIS move's
         // total even if a fast next move commits a higher score while the badge
